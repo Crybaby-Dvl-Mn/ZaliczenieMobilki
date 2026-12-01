@@ -4,7 +4,7 @@ using System;
 /// <summary>
 /// Reprezentuje pojedyncze pole na szachownicy (np. a1, e4, h8).
 /// Obsluguje wspolrzedne, podswietlanie (hover, zaznaczenie, dozwolony ruch, atak)
-/// oraz klikniecia mysza/dotykiem.
+/// oraz pozycjonowanie figur przed polem.
 /// </summary>
 [RequireComponent(typeof(Collider))]
 public class ChessTile : MonoBehaviour
@@ -25,22 +25,31 @@ public class ChessTile : MonoBehaviour
     public int col;
 
     [Header("Notacja szachowa")]
-    [Tooltip("Np. a8, b8, e4, h1")]
     public string coordinateNotation;
 
     [Header("Stan")]
     public bool isLightSquare;
-    public GameObject currentPiece;
+    public ChessPiece currentPiece;
+    public ChessPiece CurrentPiece
+    {
+        get => currentPiece;
+        set => currentPiece = value;
+    }
     public bool IsOccupied => currentPiece != null;
 
-    [Header("Kolory podswietlenia")]
-    public Color hoverColor = new Color(0.6f, 0.9f, 1f, 1f);       // blekitny
-    public Color selectedColor = new Color(1f, 0.92f, 0.2f, 1f);   // zolty
-    public Color validMoveColor = new Color(0.3f, 1f, 0.4f, 1f);   // zielony
-    public Color attackColor = new Color(1f, 0.3f, 0.3f, 1f);      // czerwony
+    [Header("Tryb wyswietlania")]
+    [Tooltip("Jesli true, domyslna bryla kafelka jest ukryta, a pojawia sie tylko jako kolorowe podswietlenie")]
+    public bool hideUntilHighlighted = true;
 
-    [Header("Punkt postawienia figury")]
-    public Vector3 pieceStandOffset = new Vector3(0f, 0.1f, 0f);
+    [Header("Kolory podswietlenia")]
+    public Color hoverColor = new Color(0.4f, 0.8f, 1f, 0.85f);      // blekitny
+    public Color selectedColor = new Color(1f, 0.9f, 0.1f, 0.9f);    // zolty
+    public Color validMoveColor = new Color(0.2f, 0.95f, 0.3f, 0.85f); // zielony
+    public Color attackColor = new Color(1f, 0.2f, 0.2f, 0.9f);       // czerwony
+
+    [Header("Przesuniecie pozycji figury")]
+    [Tooltip("Dystans przed kafelkiem w osi Z (w strone kamery), aby figura nigdy nie byla zaslonieta")]
+    public float pieceForwardOffsetZ = 0.15f;
 
     private Renderer _renderer;
     private Color _originalColor;
@@ -54,7 +63,7 @@ public class ChessTile : MonoBehaviour
         InitializeRenderer();
     }
 
-    public void Initialize(int r, int c)
+    public void Initialize(int r, int c, bool hideMeshByDefault = true)
     {
         row = r;
         col = c;
@@ -62,8 +71,21 @@ public class ChessTile : MonoBehaviour
         int rankNum = 8 - row;
         coordinateNotation = $"{fileChar}{rankNum}";
         isLightSquare = ((row + col) % 2 == 0);
+        hideUntilHighlighted = hideMeshByDefault;
 
         InitializeRenderer();
+        SetHighlight(HighlightState.None);
+    }
+
+    public void SetOriginalColor(Color color)
+    {
+        InitializeRenderer();
+        _originalColor = color;
+        _hasOriginalColor = true;
+        if (_renderer != null)
+        {
+            _renderer.material.color = color;
+        }
     }
 
     void InitializeRenderer()
@@ -80,29 +102,35 @@ public class ChessTile : MonoBehaviour
     }
 
     /// <summary>
-    /// Zwraca pozycje w swiecie, na ktorej powinna stac figura na tym polu.
+    /// Zwraca pozycje w swiecie, na ktorej powinna stac figura.
+    /// Zawsze oblicza punkt przed kafelkiem w osi Z (w strone ChessCamera),
+    /// dzieki czemu figura nigdy nie jest zaslonieta przez bryle pola.
     /// </summary>
     public Vector3 GetPieceStandPosition()
     {
         Collider colComp = GetComponent<Collider>();
         if (colComp != null)
         {
-            // Bierzemy gore collidera
             Vector3 center = colComp.bounds.center;
-            return center + new Vector3(0f, colComp.bounds.extents.y + pieceStandOffset.y, 0f);
+            // Kamera szachowa patrzy w strone +Z, wiec mniejsze Z = blizej kamery
+            float targetZ = colComp.bounds.min.z - pieceForwardOffsetZ;
+            return new Vector3(center.x, center.y, targetZ);
         }
-        return transform.position + pieceStandOffset;
+        return transform.position + new Vector3(0f, 0f, -pieceForwardOffsetZ);
     }
 
-    /// <summary>
-    /// Ustawia stan podswietlenia tego pola.
-    /// </summary>
     public void SetHighlight(HighlightState state)
     {
         _currentState = state;
         InitializeRenderer();
 
-        if (_renderer == null || !_hasOriginalColor) return;
+        if (_renderer == null) return;
+
+        // Jesli wlaczony jest tryb ukrywania bryl, pokazujemy renderer tylko przy podswietleniach
+        bool shouldBeVisible = !hideUntilHighlighted || state != HighlightState.None;
+        _renderer.enabled = shouldBeVisible;
+
+        if (!shouldBeVisible || !_hasOriginalColor) return;
 
         switch (state)
         {
@@ -110,48 +138,18 @@ public class ChessTile : MonoBehaviour
                 _renderer.material.color = _originalColor;
                 break;
             case HighlightState.Hover:
-                _renderer.material.color = Color.Lerp(_originalColor, hoverColor, 0.65f);
+                _renderer.material.color = Color.Lerp(_originalColor, hoverColor, 0.7f);
                 break;
             case HighlightState.Selected:
-                _renderer.material.color = Color.Lerp(_originalColor, selectedColor, 0.75f);
+                _renderer.material.color = selectedColor;
                 break;
             case HighlightState.ValidMove:
-                _renderer.material.color = Color.Lerp(_originalColor, validMoveColor, 0.75f);
+                _renderer.material.color = validMoveColor;
                 break;
             case HighlightState.Attack:
-                _renderer.material.color = Color.Lerp(_originalColor, attackColor, 0.8f);
+                _renderer.material.color = attackColor;
                 break;
         }
-    }
-
-    // --- Obsluga zdarzen myszy ---
-    void OnMouseEnter()
-    {
-        if (ChessBoard.Instance != null)
-        {
-            ChessBoard.Instance.OnTileHoverEnter(this);
-        }
-        else if (_currentState == HighlightState.None)
-        {
-            SetHighlight(HighlightState.Hover);
-        }
-    }
-
-    void OnMouseExit()
-    {
-        if (ChessBoard.Instance != null)
-        {
-            ChessBoard.Instance.OnTileHoverExit(this);
-        }
-        else if (_currentState == HighlightState.Hover)
-        {
-            SetHighlight(HighlightState.None);
-        }
-    }
-
-    void OnMouseDown()
-    {
-        HandleClick();
     }
 
     public void HandleClick()
@@ -160,20 +158,14 @@ public class ChessTile : MonoBehaviour
         {
             ChessBoard.Instance.OnTileClicked(this);
         }
-        else
-        {
-            Debug.Log($"[ChessTile] Kliknieto pole: {coordinateNotation} (Row: {row + 1}, Col: {col + 1})");
-            SetHighlight(_currentState == HighlightState.Selected ? HighlightState.None : HighlightState.Selected);
-        }
     }
 
     void OnDestroy()
     {
-        // Przywracamy kolor aby nie zostal na materiale w edytorze
         if (_renderer != null && _hasOriginalColor)
         {
             _renderer.material.color = _originalColor;
+            _renderer.enabled = true;
         }
     }
 }
-

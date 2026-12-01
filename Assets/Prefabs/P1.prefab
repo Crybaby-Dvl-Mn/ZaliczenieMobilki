@@ -64,7 +64,7 @@ Transform:
   m_GameObject: {fileID: 4805201111907025392}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -5.41, y: 1.91, z: 0}
+  m_LocalPosition: {x: -15, y: 6, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -268,8 +268,26 @@ MonoBehaviour:
   jumpKey: 119
   highAttackKey: 120
   lowAttackKey: 99
+  specialAttackKey: 108
+  altLeftKey: 0
+  altRightKey: 0
+  altCrouchKey: 0
+  altJumpKey: 0
+  altHighAttackKey: 0
+  altLowAttackKey: 0
+  altSpecialAttackKey: 0
   highAttack: {fileID: 11400000, guid: dbe2b0fec46d94e4f8f6110afc6b61ff, type: 2}
   lowAttack: {fileID: 11400000, guid: f9c7a8e7919844e459c8d1b631c685ca, type: 2}
+  specialAttack: {fileID: 0}
+  groundAcceleration: 65
+  groundDeceleration: 55
+  airAcceleration: 40
+  airDeceleration: 20
+  fallGravityMultiplier: 2
+  fastFallSpeed: 16
+  coyoteTime: 0.12
+  jumpBufferTime: 0.12
+  maxAirJumps: 1
   attackOrigin: {fileID: 2982244388643471123}
   inputEnabled: 1
   deathZoneTag: DeathZone

@@ -13,7 +13,8 @@ public class MobileButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandle
         Right,
         Jump,
         HighAttack,
-        LowAttack
+        LowAttack,
+        SpecialAttack
     }
 
     [Header("Akcja przycisku")]
@@ -60,6 +61,9 @@ public class MobileButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandle
                 break;
             case ActionType.LowAttack:
                 mobileUI.OnLowAttack();
+                break;
+            case ActionType.SpecialAttack:
+                mobileUI.OnSpecialAttack();
                 break;
         }
     }

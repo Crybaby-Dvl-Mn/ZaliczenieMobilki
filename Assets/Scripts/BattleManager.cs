@@ -12,8 +12,12 @@ public class BattleManager : MonoBehaviour
     public Transform spawnPoint1;
     public Transform spawnPoint2;
 
+    [Header("UI Walki")]
+    [Tooltip("Panel MobileUI / Canvases - wlaczany w trakcie bijatyki i chowany podczas szachow.")]
+    public GameObject mobileUIObject;
+
     [Header("Dogrywka")]
-    [Tooltip("Okno czasowe, w którym dwa KO s¹ traktowane jako jednoczesne.")]
+    [Tooltip("Okno czasowe, w ktorym dwa KO sa traktowane jako jednoczesne.")]
     public float drawWindow = 0.5f;
     public float overtimeDelay = 1f;
 
@@ -38,10 +42,54 @@ public class BattleManager : MonoBehaviour
     {
         Instance = this;
         if (battleCamera != null) battleCamera.enabled = false;
+        if (chessCamera != null) chessCamera.enabled = true;
+
+        FindReferencesIfNull();
+
+        // Mobile UI powinno byc schowane podczas gry w szachy
+        if (mobileUIObject != null)
+        {
+            mobileUIObject.SetActive(false);
+        }
+    }
+
+    void Start()
+    {
+        FindReferencesIfNull();
+
+        if (mobileUIObject != null)
+        {
+            mobileUIObject.SetActive(false);
+        }
+    }
+
+    void FindReferencesIfNull()
+    {
+        if (player1 == null)
+        {
+            var p1Obj = GameObject.Find("P1");
+            if (p1Obj != null) player1 = p1Obj.GetComponent<FighterController>();
+        }
+
+        if (player2 == null)
+        {
+            var p2Obj = GameObject.Find("P2");
+            if (p2Obj != null) player2 = p2Obj.GetComponent<FighterController>();
+        }
+
+        if (mobileUIObject == null)
+        {
+            mobileUIObject = GameObject.Find("MobileUI_Canvas");
+            if (mobileUIObject == null)
+            {
+                var mUI = FindFirstObjectByType<MobileUI>();
+                if (mUI != null) mobileUIObject = mUI.gameObject;
+            }
+        }
     }
 
     /// <summary>
-    /// Startuje walkê. onFinished(true) = atakuj¹cy wygra³, onFinished(false) = atakuj¹cy przegra³.
+    /// Startuje walke. onFinished(true) = atakujacy wygral, onFinished(false) = atakujacy przegral.
     /// </summary>
     public void StartBattle(
         FighterController attackerFighter,
@@ -50,9 +98,11 @@ public class BattleManager : MonoBehaviour
     {
         if (_battleActive)
         {
-            Debug.LogWarning("[BattleManager] Walka ju¿ trwa — ignorujê StartBattle.");
+            Debug.LogWarning("[BattleManager] Walka juz trwa - ignoruje StartBattle.");
             return;
         }
+
+        FindReferencesIfNull();
 
         _attacker = attackerFighter;
         _defender = defenderFighter;
@@ -69,13 +119,24 @@ public class BattleManager : MonoBehaviour
         _attacker.Health.OnDeath += HandleDeath;
         _defender.Health.OnDeath += HandleDeath;
 
-        _attacker.ResetForBattle(spawnPoint1 != null ? spawnPoint1.position : _attacker.transform.position);
-        _defender.ResetForBattle(spawnPoint2 != null ? spawnPoint2.position : _defender.transform.position);
+        // P1 (Bialy) zawsze po lewej (spawnPoint1), P2 (Czarny) zawsze po prawej (spawnPoint2)
+        if (player1 != null)
+        {
+            player1.ResetForBattle(spawnPoint1 != null ? spawnPoint1.position : player1.transform.position);
+        }
+        if (player2 != null)
+        {
+            player2.ResetForBattle(spawnPoint2 != null ? spawnPoint2.position : player2.transform.position);
+        }
 
+        // Przelaczenie kamer
         if (chessCamera != null) chessCamera.enabled = false;
         if (battleCamera != null) battleCamera.enabled = true;
 
-        if (logEvents) Debug.Log("[BattleManager] Walka rozpoczêta.");
+        // Pokazanie Mobile UI i paskow zycia podczas walki
+        if (mobileUIObject != null) mobileUIObject.SetActive(true);
+
+        if (logEvents) Debug.Log($"[BattleManager] Walka rozpoczeta! Atakujacy: {_attacker.name}, Obronca: {_defender.name}");
     }
 
     void HandleDeath(Health deadHealth)
@@ -98,7 +159,7 @@ public class BattleManager : MonoBehaviour
         {
             if (Time.time - _firstKoTime.Value <= drawWindow)
             {
-                if (logEvents) Debug.Log("[BattleManager] Drugie KO w oknie — DOGRYWKA.");
+                if (logEvents) Debug.Log("[BattleManager] Drugie KO w oknie dogrywki - DOGRYWKA!");
                 StartCoroutine(Overtime());
             }
             else
@@ -127,10 +188,17 @@ public class BattleManager : MonoBehaviour
         _firstKoTime = null;
         _firstKoLoser = null;
 
-        _attacker.ResetForBattle(spawnPoint1 != null ? spawnPoint1.position : _attacker.transform.position);
-        _defender.ResetForBattle(spawnPoint2 != null ? spawnPoint2.position : _defender.transform.position);
+        // Odrodzenie na pozycjach startowych
+        if (player1 != null)
+        {
+            player1.ResetForBattle(spawnPoint1 != null ? spawnPoint1.position : player1.transform.position);
+        }
+        if (player2 != null)
+        {
+            player2.ResetForBattle(spawnPoint2 != null ? spawnPoint2.position : player2.transform.position);
+        }
 
-        if (logEvents) Debug.Log("[BattleManager] Dogrywka — obaj odrodzeni.");
+        if (logEvents) Debug.Log("[BattleManager] Dogrywka - gracze odrodzeni!");
     }
 
     void EndBattle(FighterController winner)
@@ -144,12 +212,34 @@ public class BattleManager : MonoBehaviour
         _attacker.DisableInput();
         _defender.DisableInput();
 
+        FighterController loser = (winner == _attacker) ? _defender : _attacker;
+        if (winner != null) winner.TriggerVictory();
+        if (loser != null) loser.TriggerDefeat();
+
         bool attackerWon = (winner == _attacker);
 
+        // Reset pozycji wojownikow na spawn pointy (gotowi na nastepna walke)
+        if (player1 != null && spawnPoint1 != null)
+        {
+            player1.transform.position = spawnPoint1.position;
+            if (player1.GetComponent<Rigidbody2D>() != null)
+                player1.GetComponent<Rigidbody2D>().linearVelocity = Vector2.zero;
+        }
+        if (player2 != null && spawnPoint2 != null)
+        {
+            player2.transform.position = spawnPoint2.position;
+            if (player2.GetComponent<Rigidbody2D>() != null)
+                player2.GetComponent<Rigidbody2D>().linearVelocity = Vector2.zero;
+        }
+
+        // Przelaczenie kamer z powrotem na szachownice
         if (battleCamera != null) battleCamera.enabled = false;
         if (chessCamera != null) chessCamera.enabled = true;
 
-        if (logEvents) Debug.Log($"[BattleManager] Koniec walki. Atakuj¹cy wygra³: {attackerWon}");
+        // Ukrycie Mobile UI po zakonczeniu walki
+        if (mobileUIObject != null) mobileUIObject.SetActive(false);
+
+        if (logEvents) Debug.Log($"[BattleManager] Koniec walki. Zwyciezca: {winner.name} (Atakujacy wygral: {attackerWon})");
 
         var callback = _onBattleFinished;
         _onBattleFinished = null;

@@ -38,9 +38,17 @@ public class AttackVisualizer : MonoBehaviour
         _hitboxRenderer = _hitboxQuad.AddComponent<SpriteRenderer>();
         _hitboxRenderer.sortingOrder = 100;
 
-        _hitboxRenderer.sprite = hitboxSprite != null
-            ? hitboxSprite
-            : Resources.GetBuiltinResource<Sprite>("UI/Skin/UISprite.psd");
+        if (hitboxSprite != null)
+        {
+            _hitboxRenderer.sprite = hitboxSprite;
+        }
+        else
+        {
+            Texture2D tex = new Texture2D(2, 2);
+            tex.SetPixels(new Color[] { Color.white, Color.white, Color.white, Color.white });
+            tex.Apply();
+            _hitboxRenderer.sprite = Sprite.Create(tex, new Rect(0, 0, 2, 2), new Vector2(0.5f, 0.5f));
+        }
 
         _hitboxQuad.SetActive(false);
     }
@@ -91,6 +99,24 @@ public class AttackVisualizer : MonoBehaviour
     {
         if (_flashCoroutine != null) StopCoroutine(_flashCoroutine);
         _flashCoroutine = StartCoroutine(FlashBody(receivedHitColor, 0.15f));
+    }
+
+    public void PlayDoubleJumpEffect()
+    {
+        if (_flashCoroutine != null) StopCoroutine(_flashCoroutine);
+        _flashCoroutine = StartCoroutine(FlashBody(new Color(0.4f, 0.8f, 1f, 0.9f), 0.12f));
+    }
+
+    public void PlayVictoryEffect()
+    {
+        if (_flashCoroutine != null) StopCoroutine(_flashCoroutine);
+        _flashCoroutine = StartCoroutine(FlashBody(new Color(1f, 0.9f, 0.2f, 1f), 0.4f));
+    }
+
+    public void PlayDefeatEffect()
+    {
+        if (_flashCoroutine != null) StopCoroutine(_flashCoroutine);
+        _flashCoroutine = StartCoroutine(FlashBody(new Color(0.3f, 0.3f, 0.3f, 0.7f), 0.5f));
     }
 
     private IEnumerator FlashBody(Color flashColor, float duration)

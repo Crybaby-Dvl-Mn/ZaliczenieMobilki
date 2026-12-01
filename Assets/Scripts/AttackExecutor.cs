@@ -28,6 +28,12 @@ public class AttackExecutor : MonoBehaviour
 
         if (_visualizer != null) _visualizer.ShowHitbox(data, owner);
 
+        if (data.spawnsProjectile)
+        {
+            Vector2 spawnPos = GetHitboxCenter(owner, data);
+            BattleProjectile.Spawn(owner, data, spawnPos, owner.IsFacingRight);
+        }
+
         while (elapsed < data.activeTime)
         {
             if (!hasHit)

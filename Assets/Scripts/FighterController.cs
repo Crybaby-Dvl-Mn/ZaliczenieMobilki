@@ -30,10 +30,47 @@ public class FighterController : MonoBehaviour
     public KeyCode jumpKey = KeyCode.W;
     public KeyCode highAttackKey = KeyCode.J;
     public KeyCode lowAttackKey = KeyCode.K;
+    public KeyCode specialAttackKey = KeyCode.L;
 
-    [Header("Ataki (przypisz AttackData)")]
-    public AttackData highAttack;
-    public AttackData lowAttack;
+    [Header("Alternatywne klawisze (np. strzalki i numpad dla P2)")]
+    public KeyCode altLeftKey = KeyCode.None;
+    public KeyCode altRightKey = KeyCode.None;
+    public KeyCode altCrouchKey = KeyCode.None;
+    public KeyCode altJumpKey = KeyCode.None;
+    public KeyCode altHighAttackKey = KeyCode.None;
+    public KeyCode altLowAttackKey = KeyCode.None;
+    public KeyCode altSpecialAttackKey = KeyCode.None;
+
+    [Header("Ataki (3-button system: Lekki, Mocny, Specjalny)")]
+    public AttackData highAttack; // Lekki (Light)
+    public AttackData lowAttack;  // Mocny (Heavy)
+    public AttackData specialAttack; // Specjalny (Archetype Special)
+
+    [Header("Super Smash Bros - Feel Ruchu i Skoku")]
+    [Tooltip("Przyspieszenie na ziemi - brak slizgania.")]
+    public float groundAcceleration = 65f;
+    [Tooltip("Hamowanie po puszczeniu klawisza (trakcja).")]
+    public float groundDeceleration = 55f;
+    [Tooltip("Sterowanie w powietrzu (Air Drift).")]
+    public float airAcceleration = 40f;
+    [Tooltip("Hamowanie w powietrzu.")]
+    public float airDeceleration = 20f;
+    [Tooltip("Mnoznik grawitacji podczas opadania (Smash fall gravity - likwiduje powolne unoszenie sie).")]
+    public float fallGravityMultiplier = 2.0f;
+    [Tooltip("Maksymalna predkosc szybkiego opadania (Fast Fall).")]
+    public float fastFallSpeed = 16f;
+    [Tooltip("Okienko Coyote Time (skok po zejsciu z krawedzi).")]
+    public float coyoteTime = 0.12f;
+    [Tooltip("Buforowanie skoku (wcisniecie skoku tuz przed ladowaniem).")]
+    public float jumpBufferTime = 0.12f;
+    [Tooltip("Liczba dozwolonych skokow w powietrzu (Double Jump).")]
+    public int maxAirJumps = 1;
+
+    private float _coyoteTimer;
+    private float _jumpBufferTimer;
+    private int _airJumpsRemaining;
+    private float _baseGravityScale = 3.5f;
+    private bool _isFastFalling = false;
 
     [Header("Referencje")]
     public Transform attackOrigin;
@@ -74,14 +111,58 @@ public class FighterController : MonoBehaviour
         _anim = GetComponent<Animator>();
         _health = GetComponent<Health>();
         _capsule = GetComponent<CapsuleCollider2D>();
+
+        if (_rb != null)
+        {
+            _baseGravityScale = _rb.gravityScale > 0.01f ? _rb.gravityScale : 3.5f;
+            _rb.gravityScale = _baseGravityScale;
+        }
     }
 
     void Start()
     {
         EnsureOpponent();
 
+        // Domyslne klawisze alternatywne dla P2 (strzalki + klawiatura numeryczna / U, I, O)
+        if ((name.Contains("P2") || name.Contains("Player2") || name.Contains("player2")) && altLeftKey == KeyCode.None)
+        {
+            altLeftKey = KeyCode.LeftArrow;
+            altRightKey = KeyCode.RightArrow;
+            altCrouchKey = KeyCode.DownArrow;
+            altJumpKey = KeyCode.UpArrow;
+            altHighAttackKey = KeyCode.Keypad1;
+            altLowAttackKey = KeyCode.Keypad2;
+            altSpecialAttackKey = KeyCode.Keypad3;
+        }
+
         if (groundCheck == null)
             Debug.LogWarning($"[{name}] Brak groundCheck - skok i wykrywanie ziemi nie beda dzialac.", this);
+    }
+
+    bool IsKeyPressed(KeyCode primary, KeyCode alt)
+    {
+        bool p = primary != KeyCode.None && Input.GetKey(primary);
+        bool a = alt != KeyCode.None && Input.GetKey(alt);
+        if (!p && !a && (name.Contains("P2") || name.Contains("Player2") || name.Contains("player2")))
+        {
+            if (alt == KeyCode.Keypad1 && Input.GetKey(KeyCode.U)) return true;
+            if (alt == KeyCode.Keypad2 && Input.GetKey(KeyCode.I)) return true;
+            if (alt == KeyCode.Keypad3 && Input.GetKey(KeyCode.O)) return true;
+        }
+        return p || a;
+    }
+
+    bool IsKeyDown(KeyCode primary, KeyCode alt)
+    {
+        bool p = primary != KeyCode.None && Input.GetKeyDown(primary);
+        bool a = alt != KeyCode.None && Input.GetKeyDown(alt);
+        if (!p && !a && (name.Contains("P2") || name.Contains("Player2") || name.Contains("player2")))
+        {
+            if (alt == KeyCode.Keypad1 && Input.GetKeyDown(KeyCode.U)) return true;
+            if (alt == KeyCode.Keypad2 && Input.GetKeyDown(KeyCode.I)) return true;
+            if (alt == KeyCode.Keypad3 && Input.GetKeyDown(KeyCode.O)) return true;
+        }
+        return p || a;
     }
 
     void EnsureOpponent()
@@ -107,6 +188,47 @@ public class FighterController : MonoBehaviour
 
         UpdateGrounded();
 
+        // Smash Bros - Coyote Time & Reset liczby skokow
+        if (IsGrounded)
+        {
+            _coyoteTimer = coyoteTime;
+            _airJumpsRemaining = maxAirJumps;
+            _isFastFalling = false;
+        }
+        else
+        {
+            _coyoteTimer -= Time.deltaTime;
+        }
+
+        // Smash Bros - Buforowanie wcisniecia skoku
+        if (IsKeyDown(jumpKey, altJumpKey))
+        {
+            _jumpBufferTimer = jumpBufferTime;
+        }
+        else if (_jumpBufferTimer > 0f)
+        {
+            _jumpBufferTimer -= Time.deltaTime;
+        }
+
+        // Smash Bros - Variable Jump (Short Hop): puszczenie skoku scina predkosc wznoszenia o polowe
+        if (_rb != null && _rb.linearVelocity.y > 0f)
+        {
+            if (!IsKeyPressed(jumpKey, altJumpKey))
+            {
+                _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, _rb.linearVelocity.y * 0.5f);
+            }
+        }
+
+        // Smash Bros - Fast Fall: wcisniecie w dol podczas spadania natychmiast przyspiesza ladowanie
+        if (!IsGrounded && _rb != null && _rb.linearVelocity.y < -0.5f)
+        {
+            if (IsKeyPressed(crouchKey, altCrouchKey))
+            {
+                _isFastFalling = true;
+                _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, -fastFallSpeed);
+            }
+        }
+
         // Ciagle upewniamy sie ze gracze sie obracaja do siebie (nawet jesli input wylaczony)
         UpdateFacing();
 
@@ -115,9 +237,56 @@ public class FighterController : MonoBehaviour
 
         HandleCrouch();
         HandleBlock();
-        HandleMovement();
         HandleJump();
         HandleAttacks();
+    }
+
+    void FixedUpdate()
+    {
+        if (_rb == null) return;
+
+        // Smash Bros - Fall Gravity Multiplier (ciezkie, dynamiczne opadanie)
+        if (_isFastFalling)
+        {
+            _rb.gravityScale = _baseGravityScale * 2.5f;
+        }
+        else if (_rb.linearVelocity.y < 0f && !IsGrounded)
+        {
+            _rb.gravityScale = _baseGravityScale * fallGravityMultiplier;
+        }
+        else
+        {
+            _rb.gravityScale = _baseGravityScale;
+        }
+
+        if (!inputEnabled || (_health != null && _health.IsDead)) return;
+
+        // Smash Bros - Responsywne przyspieszenie i trakcja pozioma (brak slizgania sie)
+        ApplySmashTractionMovement();
+    }
+
+    void ApplySmashTractionMovement()
+    {
+        if (IsInHitstun || _isAttacking)
+        {
+            if (HasAnim()) _anim.SetBool("isWalking", false);
+            return;
+        }
+
+        float h = _moveInput;
+        if (IsKeyPressed(leftKey, altLeftKey)) h -= 1f;
+        if (IsKeyPressed(rightKey, altRightKey)) h += 1f;
+        h = Mathf.Clamp(h, -1f, 1f);
+
+        float targetSpeed = h * (IsCrouching ? moveSpeed * crouchSpeedMultiplier : moveSpeed);
+        float accelRate = IsGrounded
+            ? (Mathf.Abs(targetSpeed) > 0.01f ? groundAcceleration : groundDeceleration)
+            : (Mathf.Abs(targetSpeed) > 0.01f ? airAcceleration : airDeceleration);
+
+        float newVx = Mathf.MoveTowards(_rb.linearVelocity.x, targetSpeed, accelRate * Time.fixedDeltaTime);
+        _rb.linearVelocity = new Vector2(newVx, _rb.linearVelocity.y);
+
+        if (HasAnim()) _anim.SetBool("isWalking", Mathf.Abs(newVx) > 0.1f && IsGrounded);
     }
 
     // ---------- GROUND CHECK ----------
@@ -151,12 +320,17 @@ public class FighterController : MonoBehaviour
         }
     }
 
+    bool HasAnim()
+    {
+        return _anim != null && _anim.runtimeAnimatorController != null;
+    }
+
     // ---------- KUCANIE ----------
     void HandleCrouch()
     {
         if (IsInHitstun) return;
         if (!IsGrounded) { SetCrouch(false); return; }
-        bool wantCrouch = Input.GetKey(crouchKey);
+        bool wantCrouch = IsKeyPressed(crouchKey, altCrouchKey);
         if (_isAttacking) wantCrouch = IsCrouching;
         SetCrouch(wantCrouch);
     }
@@ -166,7 +340,7 @@ public class FighterController : MonoBehaviour
         if (value == IsCrouching) return;
         IsCrouching = value;
         ApplyCrouchCollider();
-        if (_anim != null) _anim.SetBool("isCrouching", IsCrouching);
+        if (HasAnim()) _anim.SetBool("isCrouching", IsCrouching);
     }
 
     void ApplyCrouchCollider()
@@ -188,11 +362,12 @@ public class FighterController : MonoBehaviour
         if (canBlock)
         {
             KeyCode backKey = IsFacingRight ? leftKey : rightKey;
-            holdingBack = Input.GetKey(backKey);
+            KeyCode altBack = IsFacingRight ? altLeftKey : altRightKey;
+            holdingBack = IsKeyPressed(backKey, altBack);
         }
         IsBlockingHigh = canBlock && holdingBack && !IsCrouching;
         IsBlockingLow = canBlock && holdingBack && IsCrouching;
-        if (_anim != null)
+        if (HasAnim())
         {
             _anim.SetBool("isBlockingHigh", IsBlockingHigh);
             _anim.SetBool("isBlockingLow", IsBlockingLow);
@@ -204,30 +379,45 @@ public class FighterController : MonoBehaviour
     {
         if (IsInHitstun || _isAttacking)
         {
-            if (_anim != null) _anim.SetBool("isWalking", false);
+            if (HasAnim()) _anim.SetBool("isWalking", false);
             return;
         }
 
         float h = _moveInput;
-        if (Input.GetKey(leftKey)) h -= 1f;
-        if (Input.GetKey(rightKey)) h += 1f;
+        if (IsKeyPressed(leftKey, altLeftKey)) h -= 1f;
+        if (IsKeyPressed(rightKey, altRightKey)) h += 1f;
 
         h = Mathf.Clamp(h, -1f, 1f);
 
         float speed = IsCrouching ? moveSpeed * crouchSpeedMultiplier : moveSpeed;
         _rb.linearVelocity = new Vector2(h * speed, _rb.linearVelocity.y);
-        if (_anim != null) _anim.SetBool("isWalking", Mathf.Abs(h) > 0.01f);
+        if (HasAnim()) _anim.SetBool("isWalking", Mathf.Abs(h) > 0.01f);
     }
 
-    // ---------- SKOK ----------
+    // ---------- SKOK (Super Smash Bros mechanics: Coyote Time, Jump Buffer, Double Jump, Variable Height) ----------
     void HandleJump()
     {
-        if (!IsGrounded) return;
         if (_isAttacking || IsInHitstun) return;
         if (IsCrouching) return;
-        if (Input.GetKeyDown(jumpKey))
+
+        // Czy gracz ma zbuforowany skok i moze skoczyc z ziemi / coyote time?
+        if (_jumpBufferTimer > 0f)
         {
-            ExecuteJump();
+            if (IsGrounded || _coyoteTimer > 0f)
+            {
+                ExecuteJump();
+                _jumpBufferTimer = 0f;
+                _coyoteTimer = 0f;
+                return;
+            }
+            else if (_airJumpsRemaining > 0)
+            {
+                // Double Jump w powietrzu
+                ExecuteAirJump();
+                _jumpBufferTimer = 0f;
+                _airJumpsRemaining--;
+                return;
+            }
         }
     }
 
@@ -236,19 +426,71 @@ public class FighterController : MonoBehaviour
         if (_rb != null)
         {
             _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, jumpForce);
-            if (_anim != null) _anim.SetTrigger("Jump");
+            if (HasAnim()) _anim.SetTrigger("Jump");
         }
     }
 
-    // ---------- ATAKI ----------
+    private void ExecuteAirJump()
+    {
+        if (_rb != null)
+        {
+            // Reset pionowej predkosci dla responsywnego double jumpa
+            _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, jumpForce * 0.9f);
+            if (HasAnim()) _anim.SetTrigger("Jump");
+
+            // Efekt wizualny podwojnego skoku
+            var vis = GetComponent<AttackVisualizer>();
+            if (vis != null) vis.PlayDoubleJumpEffect();
+        }
+    }
+
+    // ---------- ATAKI (3-Button: Lekki, Mocny, Specjalny) ----------
     void HandleAttacks()
     {
         if (IsInHitstun || _isAttacking || _attackCooldownTimer > 0f) return;
         if (IsBlockingHigh || IsBlockingLow) return;
-        if (Input.GetKeyDown(highAttackKey) && highAttack != null)
+
+        // 1. Atak Lekki (Light)
+        if (IsKeyDown(highAttackKey, altHighAttackKey) && highAttack != null)
+        {
             StartAttack(highAttack);
-        if (IsGrounded && Input.GetKeyDown(lowAttackKey) && lowAttack != null)
+            return;
+        }
+
+        // 2. Atak Mocny (Heavy)
+        if (IsKeyDown(lowAttackKey, altLowAttackKey) && lowAttack != null)
+        {
             StartAttack(lowAttack);
+            return;
+        }
+
+        // 3. Atak Specjalny (Archetype Special - unikalny dla figury)
+        if (IsKeyDown(specialAttackKey, altSpecialAttackKey) && specialAttack != null)
+        {
+            StartAttack(specialAttack);
+            return;
+        }
+    }
+
+    public void TriggerVictory()
+    {
+        DisableInput();
+        if (HasAnim()) _anim.SetTrigger("Victory");
+        var vis = GetComponent<AttackVisualizer>();
+        if (vis != null) vis.PlayVictoryEffect();
+    }
+
+    public void TriggerDefeat()
+    {
+        DisableInput();
+        if (HasAnim()) _anim.SetTrigger("Defeat");
+        var vis = GetComponent<AttackVisualizer>();
+        if (vis != null) vis.PlayDefeatEffect();
+    }
+
+    public void ApplyArchetype(ChessPieceType pieceType)
+    {
+        FighterArchetype.ApplyArchetype(this, pieceType);
     }
 
     void StartAttack(AttackData data)
@@ -272,7 +514,7 @@ public class FighterController : MonoBehaviour
         else if (IsBlockingHigh && attack.attackType == AttackType.High) blocked = true;
         if (blocked)
         {
-            if (_anim != null) _anim.SetTrigger("BlockHit");
+            if (HasAnim()) _anim.SetTrigger("BlockHit");
             return;
         }
 
@@ -281,7 +523,7 @@ public class FighterController : MonoBehaviour
         Vector2 dir = ((Vector2)transform.position - attackerPosition).normalized;
         if (Mathf.Abs(dir.x) < 0.01f) dir.x = IsFacingRight ? -1f : 1f;
         if (_rb != null) _rb.linearVelocity = new Vector2(dir.x * attack.GetKnockbackForce(), _rb.linearVelocity.y);
-        if (_anim != null) _anim.SetTrigger("Hit");
+        if (HasAnim()) _anim.SetTrigger("Hit");
 
         // Wizualizacja otrzymanego ciosu
         var vis = GetComponent<AttackVisualizer>();
@@ -289,32 +531,73 @@ public class FighterController : MonoBehaviour
     }
 
     // ---------- BATTLE INTEGRATION ----------
-    public void ResetForBattle(Vector3 spawnPosition)
+    public void ResetForBattle(Vector3 spawnPosition, int currentHp = -1, int maxHp = -1)
     {
         transform.position = spawnPosition;
         if (_rb != null)
         {
             _rb.linearVelocity = Vector2.zero;
             _rb.angularVelocity = 0f;
+            _rb.gravityScale = _baseGravityScale;
         }
+
+        // Reset wszystkich timerow i stanow walki
         _hitstunTimer = 0f;
         _attackCooldownTimer = 0f;
         _isAttacking = false;
         _moveInput = 0f;
-        SetCrouch(false);
+
+        // Reset stanow Smash Bros (coyote time, jump buffer, double jump, fast fall)
+        _coyoteTimer = 0f;
+        _jumpBufferTimer = 0f;
+        _airJumpsRemaining = maxAirJumps;
+        _isFastFalling = false;
+
+        // Reset kucania i blokowania
+        IsCrouching = false;
         IsBlockingHigh = false;
         IsBlockingLow = false;
-        if (_anim != null)
+        if (_capsule != null)
         {
+            var size = _capsule.size;
+            size.y = standColliderHeight;
+            _capsule.size = size;
+            var off = _capsule.offset;
+            off.y = standColliderOffsetY;
+            _capsule.offset = off;
+        }
+
+        // Reset animatora - wyczysc wszystkie triggery i stany z poprzedniej walki
+        if (HasAnim())
+        {
+            _anim.ResetTrigger("Jump");
+            _anim.ResetTrigger("Hit");
+            _anim.ResetTrigger("BlockHit");
+            _anim.ResetTrigger("Victory");
+            _anim.ResetTrigger("Defeat");
             _anim.SetBool("isWalking", false);
             _anim.SetBool("isBlockingHigh", false);
             _anim.SetBool("isBlockingLow", false);
             _anim.SetBool("isCrouching", false);
+            // Bezpieczny reset do stanu poczatkowego (bez hardcoded nazwy stanu)
+            _anim.Rebind();
+            _anim.Update(0f);
         }
 
+        // Reset zdrowia
         if (_health != null)
         {
-            _health.ResetHealth();
+            if (maxHp > 0)
+                _health.SetHealth(currentHp > 0 ? currentHp : maxHp, maxHp);
+            else
+                _health.ResetHealth();
+        }
+
+        // Zatrzymaj ewentualne trwajace coroutiny ataku
+        var executor = GetComponent<AttackExecutor>();
+        if (executor != null)
+        {
+            executor.StopAllCoroutines();
         }
 
         EnsureOpponent();
@@ -328,6 +611,42 @@ public class FighterController : MonoBehaviour
         _moveInput = 0f;
         if (_rb != null)
             _rb.linearVelocity = Vector2.zero;
+    }
+
+    /// <summary>
+    /// Podmienia sprite postaci na arenie bijatyki (np. Wieza, Goniec z streetFight).
+    /// Tworzy bezpieczne dziecko 'FighterSprite', aby uniknac konfliktu z MeshFilter/MeshRenderer na glownym obiekcie.
+    /// </summary>
+    public void SetFighterSprite(Sprite newSprite)
+    {
+        if (newSprite == null) return;
+
+        Transform child = transform.Find("FighterSprite");
+        GameObject spriteGO;
+        if (child == null)
+        {
+            spriteGO = new GameObject("FighterSprite");
+            spriteGO.transform.SetParent(transform, false);
+            spriteGO.transform.localPosition = Vector3.zero;
+            spriteGO.transform.localRotation = Quaternion.identity;
+        }
+        else
+        {
+            spriteGO = child.gameObject;
+        }
+
+        // Zwiekszenie skali sprite'a wojownika o 1.5x
+        spriteGO.transform.localScale = Vector3.one * 1.5f;
+
+        var sr = spriteGO.GetComponent<SpriteRenderer>();
+        if (sr == null) sr = spriteGO.AddComponent<SpriteRenderer>();
+        sr.sprite = newSprite;
+        sr.sortingOrder = 10;
+        sr.enabled = true;
+
+        // Wylacz glowny MeshRenderer jesli istnieje na prefabie
+        var mr = GetComponent<MeshRenderer>();
+        if (mr != null) mr.enabled = false;
     }
 
     // ---------- KO (wyjscie poza arene) ----------
@@ -377,8 +696,14 @@ public class FighterController : MonoBehaviour
 
     public void MobileLowAttack()
     {
-        if (lowAttack != null && inputEnabled && IsGrounded && !IsInHitstun && !_isAttacking && _attackCooldownTimer <= 0f)
+        if (lowAttack != null && inputEnabled && !IsInHitstun && !_isAttacking && _attackCooldownTimer <= 0f)
             StartAttack(lowAttack);
+    }
+
+    public void MobileSpecialAttack()
+    {
+        if (specialAttack != null && inputEnabled && !IsInHitstun && !_isAttacking && _attackCooldownTimer <= 0f)
+            StartAttack(specialAttack);
     }
     #endregion
 }

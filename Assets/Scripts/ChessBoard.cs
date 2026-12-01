@@ -5,29 +5,31 @@ using System.Text.RegularExpressions;
 
 /// <summary>
 /// Glowny menedzer szachownicy.
-/// Automatycznie odnajduje rzedy (Row1(TopUpRow), Row2...) i kafelki (Chessboard (1) do (8)),
-/// konfiguruje kafelki ChessTile w siatke 8x8 oraz zarzadza interakcja (zaznaczanie, klikanie, ruchy).
+/// Automatycznie odnajduje rzedy i kafelki, konfiguruje siatke 8x8
+/// oraz zarzadza podswietleniami i klikaniem pol.
 /// </summary>
 public class ChessBoard : MonoBehaviour
 {
     public static ChessBoard Instance;
 
     [Header("Referencje")]
-    [Tooltip("Obiekt szachownicy zawierajacy rzedy (jesli puste, uzyje obiektu Chessboard lub tego transformu)")]
     public Transform boardRoot;
     public Camera chessCamera;
 
+    [Header("Wyglad Szachownicy")]
+    [Tooltip("Ukrywa domyslne niebieskie bryly kafelkow - plansza staje sie czytelna, a podswietlenia pokazuja sie dynamicznie w trakcie gry")]
+    public bool hideTilesUntilHighlighted = true;
+
     [Header("Siatka kafelkow (8x8)")]
-    [SerializeField] private ChessTile[] flatTiles = new ChessTile[64]; // do podgladu w inspektorze
+    [SerializeField] private ChessTile[] flatTiles = new ChessTile[64];
     private ChessTile[,] _grid = new ChessTile[8, 8];
 
     [Header("Aktualny stan")]
     public ChessTile selectedTile;
     public ChessTile hoveredTile;
 
-    // Zdarzenia do podpiecia logiki figur i ruchow
     public event Action<ChessTile> OnTileSelectedEvent;
-    public event Action<ChessTile, ChessTile> OnTileMoveRequestedEvent; // (fromTile, toTile)
+    public event Action<ChessTile, ChessTile> OnTileMoveRequestedEvent;
 
     void Awake()
     {
@@ -45,34 +47,101 @@ public class ChessBoard : MonoBehaviour
         }
     }
 
+    [Header("Obsluga kursora i osi Y")]
+    [Tooltip("Automatycznie wykrywa i koryguje odwrocona os Y w edytorze / Input System")]
+    public bool autoDetectInvertedY = true;
+    public bool invertMouseY = false;
+
     void Update()
     {
         HandleMouseRaycast();
     }
 
+    private ChessTile RaycastTileAtScreenPosition(Camera cam, Vector3 screenPos)
+    {
+        Ray ray = cam.ScreenPointToRay(screenPos);
+        RaycastHit[] hits = Physics.RaycastAll(ray, 300f);
+        if (hits == null || hits.Length == 0) return null;
+
+        Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        foreach (var h in hits)
+        {
+            // 1. Sprawdz czy kliknieto bezposrednio w figure
+            var piece = h.collider.GetComponent<ChessPiece>();
+            if (piece == null) piece = h.collider.GetComponentInParent<ChessPiece>();
+
+            if (piece != null && piece.currentTile != null)
+            {
+                return piece.currentTile;
+            }
+
+            // 2. Sprawdz czy kliknieto w pole szachownicy
+            var tile = h.collider.GetComponent<ChessTile>();
+            if (tile != null)
+            {
+                return tile;
+            }
+        }
+
+        return null;
+    }
+
     void HandleMouseRaycast()
     {
+        if (BattleManager.Instance != null && BattleManager.Instance.IsBattleActive) return;
+
         Camera cam = (chessCamera != null && chessCamera.enabled) ? chessCamera : Camera.main;
         if (cam == null) return;
 
-        Ray ray = cam.ScreenPointToRay(Input.mousePosition);
-        if (Physics.Raycast(ray, out RaycastHit hit, 200f))
-        {
-            var tile = hit.collider.GetComponent<ChessTile>();
-            if (tile != null)
-            {
-                if (hoveredTile != tile)
-                {
-                    if (hoveredTile != null) OnTileHoverExit(hoveredTile);
-                    OnTileHoverEnter(tile);
-                }
+        Vector3 rawMousePos = Input.mousePosition;
+        Vector3 effectiveMousePos = rawMousePos;
+        ChessTile hitTile = null;
 
-                if (Input.GetMouseButtonDown(0))
-                {
-                    OnTileClicked(tile);
-                }
-                return;
+        if (cam.orthographic)
+        {
+            effectiveMousePos = rawMousePos;
+            hitTile = RaycastTileAtScreenPosition(cam, effectiveMousePos);
+        }
+        else
+        {
+            if (invertMouseY)
+            {
+                effectiveMousePos.y = Screen.height - rawMousePos.y;
             }
+
+            hitTile = RaycastTileAtScreenPosition(cam, effectiveMousePos);
+
+            // Automatyczna autokorekta odwroconej osi Y dla kamery perspektywicznej
+            if (autoDetectInvertedY && hitTile != null)
+            {
+                Vector3 tileScreenPoint = cam.WorldToScreenPoint(hitTile.transform.position);
+                float normalDiff = Mathf.Abs(tileScreenPoint.y - rawMousePos.y);
+                float invertedDiff = Mathf.Abs(tileScreenPoint.y - (Screen.height - rawMousePos.y));
+
+                // Jesli kafelek jest wyraznie blizej przy odwroconej osi Y niz przy obecnej
+                if (invertMouseY ? (normalDiff < invertedDiff - 50f) : (invertedDiff < normalDiff - 50f))
+                {
+                    invertMouseY = !invertMouseY;
+                    effectiveMousePos.y = invertMouseY ? (Screen.height - rawMousePos.y) : rawMousePos.y;
+                    hitTile = RaycastTileAtScreenPosition(cam, effectiveMousePos);
+                }
+            }
+        }
+
+        if (hitTile != null)
+        {
+            if (hoveredTile != hitTile)
+            {
+                if (hoveredTile != null) OnTileHoverExit(hoveredTile);
+                OnTileHoverEnter(hitTile);
+            }
+
+            if (Input.GetMouseButtonDown(0))
+            {
+                OnTileClicked(hitTile);
+            }
+            return;
         }
 
         if (hoveredTile != null)
@@ -81,16 +150,49 @@ public class ChessBoard : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Inicjalizuje szachownice - odnajduje rzedy i pola, przypisuje indeksy (row: 0..7, col: 0..7).
-    /// </summary>
+    public void SetFlatTiles(ChessTile[] tiles)
+    {
+        flatTiles = tiles;
+        InitializeBoard();
+    }
+
     [ContextMenu("Zainicjalizuj szachownice")]
     public void InitializeBoard()
     {
+        // Jesli flatTiles zostaly juz przypisane (np. przez generator czystej szachownicy), uzywamy ich bezposrednio
+        if (flatTiles != null && flatTiles.Length == 64 && flatTiles[0] != null)
+        {
+            _grid = new ChessTile[8, 8];
+            for (int r = 0; r < 8; r++)
+            {
+                for (int c = 0; c < 8; c++)
+                {
+                    var tile = flatTiles[r * 8 + c];
+                    if (tile != null)
+                    {
+                        tile.Initialize(r, c, hideTilesUntilHighlighted);
+                        _grid[r, c] = tile;
+                    }
+                }
+            }
+            Debug.Log("[ChessBoard] Szachownica zostala zainicjalizowana bezposrednio z flatTiles (64 pola)!");
+            return;
+        }
+
         if (boardRoot == null)
         {
             var cbObj = GameObject.Find("Chessboard");
             boardRoot = (cbObj != null) ? cbObj.transform : transform;
+        }
+
+        // Wylaczamy ewentualny BoxCollider na glownym obiekcie Chessboard, aby nie przeszkadzal kafelkom
+        if (boardRoot != null)
+        {
+            var rootCollider = boardRoot.GetComponent<Collider>();
+            if (rootCollider != null && boardRoot.GetComponent<ChessTile>() == null)
+            {
+                rootCollider.enabled = false;
+            }
         }
 
         _grid = new ChessTile[8, 8];
@@ -99,11 +201,9 @@ public class ChessBoard : MonoBehaviour
 
         if (rows.Count == 0)
         {
-            Debug.LogWarning("[ChessBoard] Nie znaleziono zadnych rzedow w " + boardRoot.name);
+            Debug.LogWarning("[ChessBoard] Nie znaleziono rzedow w " + boardRoot.name);
             return;
         }
-
-        Debug.Log($"[ChessBoard] Znaleziono {rows.Count} rzedow. Konfiguracja pol...");
 
         for (int r = 0; r < rows.Count && r < 8; r++)
         {
@@ -127,14 +227,14 @@ public class ChessBoard : MonoBehaviour
                         tileTr.gameObject.AddComponent<BoxCollider>();
                     }
 
-                    tile.Initialize(r, colIndex);
+                    tile.Initialize(r, colIndex, hideTilesUntilHighlighted);
                     _grid[r, colIndex] = tile;
                     flatTiles[r * 8 + colIndex] = tile;
                 }
             }
         }
 
-        Debug.Log("[ChessBoard] Szachownica zostala pomyslnie zainicjalizowana!");
+        Debug.Log("[ChessBoard] Szachownica zostala pomyslnie uporzadkowana i zainicjalizowana!");
     }
 
     private List<Transform> GetRowsFromRoot(Transform root)
@@ -149,7 +249,7 @@ public class ChessBoard : MonoBehaviour
 
             if (n.StartsWith("Row", StringComparison.OrdinalIgnoreCase))
             {
-                if (n.Contains("TopUpRow") && !n.Contains("Row2") && !n.Contains("(1)"))
+                if (n.Contains("TopUpRow") || n == "Row1")
                 {
                     topRow = child;
                 }
@@ -242,6 +342,13 @@ public class ChessBoard : MonoBehaviour
     public void OnTileClicked(ChessTile tile)
     {
         if (tile == null) return;
+        if (BattleManager.Instance != null && BattleManager.Instance.IsBattleActive) return;
+
+        if (ChessGameController.Instance != null)
+        {
+            ChessGameController.Instance.OnTileClicked(tile);
+            return;
+        }
 
         Debug.Log($"[Szachy] Wybrano pole: {tile.coordinateNotation} (Rzad: {tile.row + 1}, Kolumna: {tile.col + 1}) | Zajete: {tile.IsOccupied}");
 
@@ -328,12 +435,11 @@ public class ChessBoard : MonoBehaviour
         List<Transform> rows = GetRowsFromRoot(boardRoot);
         if (rows.Count < 2)
         {
-            Debug.LogWarning("[ChessBoard] Potrzeba co najmniej 2 rzedow (Row1 i Row2), aby wyliczyc odstep.");
+            Debug.LogWarning("[ChessBoard] Potrzeba co najmniej 2 rzedow, aby wyliczyc odstep.");
             return;
         }
 
         Vector3 delta = rows[1].position - rows[0].position;
-        Debug.Log($"[ChessBoard] Odstep miedzy rzedami: {delta}");
 
         for (int i = rows.Count; i < 8; i++)
         {
@@ -343,7 +449,6 @@ public class ChessBoard : MonoBehaviour
             newRow.transform.position = rows[0].position + delta * i;
             newRow.transform.rotation = rows[1].rotation;
             newRow.transform.localScale = rows[1].localScale;
-            Debug.Log($"[ChessBoard] Utworzono rzad: Row{rowNum}");
         }
 
         InitializeBoard();
